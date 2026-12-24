@@ -1,0 +1,48 @@
+# 登録データ。data/.htaccess は提出対象なので、ここでは除外しない
+data/data.txt
+
+# macOS
+.DS_Store
+
+# 開発メモ、仕様の作業用文書、プロンプト
+design.md
+HANDOFF.md
+cursor-prompt.md
+naming_rules_v1.1.md
+*prompt*
+*メモ*
+
+# テスト用
+/tests/
+*.test.php
+*.test.js
+test-*.php
+
+# 機密資料、Excel原本
+*.xlsx
+*.xls
+*.xlsm
+*.pdf
+
+# 環境変数、認証情報
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+credentials.*.json
+secrets.json
+
+# DB接続用の秘密設定。アプリ設定の config/config.php は除外しない
+config/db.php
+config/database.php
+config/db_config.php
+config/*.local.php
+db_config.php
+
+# バックアップファイル
+*.bak
+*.backup
+*.orig
+*~
