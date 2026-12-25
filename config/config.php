@@ -6,8 +6,6 @@ date_default_timezone_set('Asia/Tokyo');
 ini_set('serialize_precision', '-1');
 
 const APP_NAME = 'Plumbline by Landever';
-const FACILITY_ID = 'FAC001';
-const DATA_FILE = __DIR__ . '/../data/data.txt';
 const MAX_TEXT_LENGTH = 200;
 
 // 工事区分で選択できる工事種別（この順で表示する）

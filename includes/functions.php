@@ -2,6 +2,7 @@
 // 複数の画面で使う共通処理
 
 require_once __DIR__ . '/../config/config.php';
+require_once __DIR__ . '/db.php';
 
 // HTMLに出力する前に必ず通す
 function escapeHtml($text)
@@ -95,130 +96,327 @@ function fieldErrorSummary($fieldErrors)
     return $rowCount . '行に入力エラーがあります。' . $placeCount . 'か所を修正してください。今回は保存されていません。';
 }
 
-// 開き済み・ロック済みのファイルから、指定した種類のレコードだけを集める
-// 壊れた行がある、または最後まで読めなかったときは false（空として扱わない）
-function readRecordsFromFile($file, $recordType)
+// 画面表示用の番号を、DBの実IDから作る。1から始まることは前提にしない
+function formatDisplayCode($prefix, $id)
 {
-    if (!rewind($file)) {
+    $id = (int) $id;
+    if ($id < 1) {
+        return '';
+    }
+    return $prefix . sprintf('%03d', $id);
+}
+
+// 画面用の番号からDBの整数IDを戻す。形式が違うときは 0
+function parseDisplayCode($prefix, $code)
+{
+    if (!is_string($code) || !preg_match('/^' . $prefix . '(\d+)$/', $code, $matches)) {
+        return 0;
+    }
+    $id = (int) $matches[1];
+    if ($id < 1) {
+        return 0;
+    }
+    return $id;
+}
+
+// 同じリクエスト内ではPDO接続を使い回す
+function getAppDbConnection()
+{
+    static $pdo = null;
+    if ($pdo instanceof PDO) {
+        return $pdo;
+    }
+    $pdo = getDbConnection();
+    return $pdo;
+}
+
+// 設定のデモ契約者IDが正の整数で、accounts に存在するときだけ返す
+// URL・フォーム・JavaScriptからは受け取らない
+function getCurrentAccountId()
+{
+    static $cachedAccountId = null;
+    static $isResolved = false;
+    if ($isResolved) {
+        return $cachedAccountId;
+    }
+    $isResolved = true;
+    $cachedAccountId = false;
+
+    try {
+        $dbConfig = loadDbConfig();
+        $demoAccountId = $dbConfig['demoAccountId'] ?? null;
+        if (!is_int($demoAccountId) || $demoAccountId < 1) {
+            return false;
+        }
+
+        $pdo = getAppDbConnection();
+        $statement = $pdo->prepare('SELECT id FROM accounts WHERE id = ?');
+        $statement->execute([$demoAccountId]);
+        $accountRow = $statement->fetch();
+        if (!is_array($accountRow)) {
+            return false;
+        }
+
+        $cachedAccountId = $demoAccountId;
+        return $cachedAccountId;
+    } catch (Throwable $throwable) {
+        return false;
+    }
+}
+
+function mapFacilityRow($row)
+{
+    $facilityId = (int) ($row['id'] ?? 0);
+    return [
+        'facilityId' => formatDisplayCode('FAC', $facilityId),
+        'facilityName' => (string) ($row['facility_name'] ?? ''),
+        'location' => (string) ($row['location'] ?? ''),
+        'remarks' => (string) ($row['remarks'] ?? ''),
+        'createdAt' => (string) ($row['created_at'] ?? ''),
+    ];
+}
+
+function mapUnitRow($row)
+{
+    $unitId = (int) ($row['id'] ?? 0);
+    $facilityId = (int) ($row['facility_id'] ?? 0);
+    $floorArea = $row['floor_area'] ?? null;
+    if ($floorArea === null || $floorArea === '') {
+        $floorArea = null;
+    }
+
+    return [
+        'unitId' => formatDisplayCode('UNIT', $unitId),
+        'facilityId' => formatDisplayCode('FAC', $facilityId),
+        'unitNumber' => (string) ($row['unit_number'] ?? ''),
+        'tenantName' => (string) ($row['tenant_name'] ?? ''),
+        'floor' => (string) ($row['floor'] ?? ''),
+        'businessType' => (string) ($row['business_type'] ?? ''),
+        'floorArea' => $floorArea,
+        'remarks' => (string) ($row['remarks'] ?? ''),
+        'createdAt' => (string) ($row['created_at'] ?? ''),
+    ];
+}
+
+// 現在の契約者の施設だけを返す。0件は空配列、失敗は false
+function readFacilityRecords()
+{
+    $accountId = getCurrentAccountId();
+    if ($accountId === false) {
+        return false;
+    }
+
+    try {
+        $pdo = getAppDbConnection();
+        $statement = $pdo->prepare(
+            'SELECT id, facility_name, location, remarks, created_at
+             FROM facilities
+             WHERE account_id = ?'
+        );
+        $statement->execute([$accountId]);
+        $rows = $statement->fetchAll();
+    } catch (Throwable $throwable) {
         return false;
     }
 
     $records = [];
-    while (($line = fgets($file)) !== false) {
-        $line = trim($line);
-        if ($line === '') {
-            continue;
-        }
-
-        $record = json_decode($line, true);
-        if (!is_array($record) || !isset($record['recordType'])) {
-            return false;
-        }
-        if ($record['recordType'] === $recordType) {
-            $records[] = $record;
-        }
+    foreach ($rows as $row) {
+        $records[] = mapFacilityRow($row);
     }
+    return $records;
+}
 
-    // 最後まで読み切れていなければ、読み込みエラー
-    if (!feof($file)) {
+// 現在の契約者の施設に属する区画だけを返す。0件は空配列、失敗は false
+function readUnitRecords()
+{
+    $accountId = getCurrentAccountId();
+    if ($accountId === false) {
         return false;
     }
 
+    try {
+        $pdo = getAppDbConnection();
+        $statement = $pdo->prepare(
+            'SELECT units.id, units.facility_id, units.unit_number, units.tenant_name,
+                    units.floor, units.business_type, units.floor_area, units.remarks, units.created_at
+             FROM units
+             INNER JOIN facilities ON facilities.id = units.facility_id
+             WHERE facilities.account_id = ?'
+        );
+        $statement->execute([$accountId]);
+        $rows = $statement->fetchAll();
+    } catch (Throwable $throwable) {
+        return false;
+    }
+
+    $records = [];
+    foreach ($rows as $row) {
+        $records[] = mapUnitRow($row);
+    }
+    return $records;
+}
+
+// 現在の契約者の工事区分だけを返す。0件は空配列、失敗は false
+function readWorkDivisionRecords()
+{
+    $accountId = getCurrentAccountId();
+    if ($accountId === false) {
+        return false;
+    }
+
+    try {
+        $pdo = getAppDbConnection();
+        $statement = $pdo->prepare(
+            'SELECT id, facility_id, work_type, work_item, a_work, b_work, c_work, remarks, created_at
+             FROM work_divisions
+             WHERE account_id = ?'
+        );
+        $statement->execute([$accountId]);
+        $rows = $statement->fetchAll();
+    } catch (Throwable $throwable) {
+        return false;
+    }
+
+    $records = [];
+    foreach ($rows as $row) {
+        $facilityId = $row['facility_id'];
+        $records[] = [
+            'workDivisionId' => formatDisplayCode('WD', $row['id'] ?? 0),
+            'facilityId' => ($facilityId === null || $facilityId === '') ? null : formatDisplayCode('FAC', $facilityId),
+            'workType' => (string) ($row['work_type'] ?? ''),
+            'workItem' => (string) ($row['work_item'] ?? ''),
+            'aWork' => (string) ($row['a_work'] ?? ''),
+            'bWork' => (string) ($row['b_work'] ?? ''),
+            'cWork' => (string) ($row['c_work'] ?? ''),
+            'remarks' => (string) ($row['remarks'] ?? ''),
+            'createdAt' => (string) ($row['created_at'] ?? ''),
+        ];
+    }
+    return $records;
+}
+
+// 現在の契約者の施設に属する設計指針書だけを返す。0件は空配列、失敗は false
+function readDesignRuleRecords()
+{
+    $accountId = getCurrentAccountId();
+    if ($accountId === false) {
+        return false;
+    }
+
+    try {
+        $pdo = getAppDbConnection();
+        $statement = $pdo->prepare(
+            'SELECT design_rules.id, design_rules.facility_id, design_rules.unit_id,
+                    design_rules.category, design_rules.check_item, design_rules.project_criteria,
+                    design_rules.remarks, design_rules.created_at
+             FROM design_rules
+             INNER JOIN facilities ON facilities.id = design_rules.facility_id
+             WHERE facilities.account_id = ?'
+        );
+        $statement->execute([$accountId]);
+        $rows = $statement->fetchAll();
+    } catch (Throwable $throwable) {
+        return false;
+    }
+
+    $records = [];
+    foreach ($rows as $row) {
+        $unitId = $row['unit_id'];
+        $records[] = [
+            'designRuleId' => formatDisplayCode('DR', $row['id'] ?? 0),
+            'facilityId' => formatDisplayCode('FAC', $row['facility_id'] ?? 0),
+            'unitId' => $unitId === null ? null : formatDisplayCode('UNIT', $unitId),
+            'category' => (string) ($row['category'] ?? ''),
+            'checkItem' => (string) ($row['check_item'] ?? ''),
+            'projectCriteria' => (string) ($row['project_criteria'] ?? ''),
+            'remarks' => (string) ($row['remarks'] ?? ''),
+            'createdAt' => (string) ($row['created_at'] ?? ''),
+        ];
+    }
     return $records;
 }
 
 // 指定した種類のレコードだけを配列で返す
-// ファイルがないときは空配列。読めない、または壊れた行があるときは false
+// 施設、区画、工事区分、設計指針書はDBから読む
+// 未知の種類、または読めないときは false
 function readRecords($recordType)
 {
-    if (!file_exists(DATA_FILE)) {
-        return [];
+    if ($recordType === 'facility') {
+        return readFacilityRecords();
+    }
+    if ($recordType === 'unit') {
+        return readUnitRecords();
+    }
+    if ($recordType === 'workDivision') {
+        return readWorkDivisionRecords();
+    }
+    if ($recordType === 'designRule') {
+        return readDesignRuleRecords();
     }
 
-    $file = fopen(DATA_FILE, 'r');
-    if ($file === false) {
-        return false;
-    }
-
-    // 読み込み中に保存で内容が変わらないよう、共有ロックをかける
-    if (!flock($file, LOCK_SH)) {
-        fclose($file);
-        return false;
-    }
-
-    $records = readRecordsFromFile($file, $recordType);
-
-    flock($file, LOCK_UN);
-    fclose($file);
-    return $records;
+    return false;
 }
 
 // 工事区分を複数行まとめて保存する。すべて成功したときだけ true
 function saveWorkDivisions($workDivisions)
 {
-    // 読みながら末尾へ追記できる開き方
-    $file = fopen(DATA_FILE, 'a+');
-    if ($file === false) {
+    $accountId = getCurrentAccountId();
+    if ($accountId === false) {
         return false;
     }
 
-    // IDの作成から書き込み完了までロックを維持する（途中で他の保存が割り込むとIDが重複する）
-    if (!flock($file, LOCK_EX)) {
-        fclose($file);
-        return false;
-    }
+    $pdo = null;
+    try {
+        $pdo = getAppDbConnection();
+        $pdo->beginTransaction();
 
-    $isSaved = false;
-    // ロック中のこのハンドルで読む。readRecords() は別のハンドルを開くので、ここで使うとデッドロックする
-    $savedRows = readRecordsFromFile($file, 'workDivision');
+        $lockStatement = $pdo->prepare('SELECT id FROM accounts WHERE id = ? FOR UPDATE');
+        $lockStatement->execute([$accountId]);
+        $accountRow = $lockStatement->fetch();
+        if (!is_array($accountRow)) {
+            $pdo->rollBack();
+            return false;
+        }
 
-    if ($savedRows !== false) {
-        // 保存済みIDの最大番号の続きから振る（例: WD001）
-        $maxNumber = 0;
-        foreach ($savedRows as $savedRow) {
-            $number = (int) substr($savedRow['workDivisionId'] ?? '', 2);
-            if ($number > $maxNumber) {
-                $maxNumber = $number;
+        // ロック後に施設の有無を見る。施設がなければ facility_id は NULL
+        $facilityStatement = $pdo->prepare('SELECT id FROM facilities WHERE account_id = ?');
+        $facilityStatement->execute([$accountId]);
+        $facilityRow = $facilityStatement->fetch();
+        $facilityId = null;
+        if (is_array($facilityRow)) {
+            $facilityId = (int) ($facilityRow['id'] ?? 0);
+            if ($facilityId < 1) {
+                $pdo->rollBack();
+                return false;
             }
         }
 
-        $createdAt = date('Y-m-d H:i:s');
-        $text = '';
-        $isJsonFailed = false;
-
+        $insertStatement = $pdo->prepare(
+            'INSERT INTO work_divisions (
+                account_id, facility_id, work_type, work_item, a_work, b_work, c_work, remarks
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        );
         foreach ($workDivisions as $workDivision) {
-            $maxNumber++;
-            $record = [
-                'recordType' => 'workDivision',
-                'workDivisionId' => sprintf('WD%03d', $maxNumber),
-                'facilityId' => FACILITY_ID,
-                'workType' => $workDivision['workType'],
-                'workItem' => $workDivision['workItem'],
-                'aWork' => $workDivision['aWork'],
-                'bWork' => $workDivision['bWork'],
-                'cWork' => $workDivision['cWork'],
-                'remarks' => $workDivision['remarks'],
-                'createdAt' => $createdAt,
-            ];
-
-            $json = json_encode($record, JSON_UNESCAPED_UNICODE);
-            if ($json === false) {
-                $isJsonFailed = true;
-                break;
-            }
-            $text .= $json . PHP_EOL;
+            $insertStatement->execute([
+                $accountId,
+                $facilityId,
+                $workDivision['workType'],
+                $workDivision['workItem'],
+                $workDivision['aWork'],
+                $workDivision['bWork'],
+                $workDivision['cWork'],
+                $workDivision['remarks'],
+            ]);
         }
 
-        // 全行のJSON化が成功してから、まとめて書き込む
-        if (!$isJsonFailed) {
-            $writtenBytes = fwrite($file, $text);
-            $isSaved = ($writtenBytes === strlen($text)) && fflush($file);
+        $pdo->commit();
+        return true;
+    } catch (Throwable $throwable) {
+        if ($pdo instanceof PDO && $pdo->inTransaction()) {
+            $pdo->rollBack();
         }
+        return false;
     }
-
-    flock($file, LOCK_UN);
-    fclose($file);
-    return $isSaved;
 }
 
 // 区画番号の重複判定用に揃える。保存する表記は変えない
@@ -264,227 +462,244 @@ function parseFloorArea($value)
 // 施設を1件保存する。'saved' 'duplicate' 'failed' のいずれか
 function saveFacility($facility)
 {
-    $file = fopen(DATA_FILE, 'a+');
-    if ($file === false) {
+    $accountId = getCurrentAccountId();
+    if ($accountId === false) {
         return 'failed';
     }
 
-    if (!flock($file, LOCK_EX)) {
-        fclose($file);
-        return 'failed';
-    }
+    $pdo = null;
+    try {
+        $pdo = getAppDbConnection();
+        $pdo->beginTransaction();
 
-    $result = 'failed';
-    $savedFacilities = readRecordsFromFile($file, 'facility');
-
-    if ($savedFacilities !== false) {
-        if (count($savedFacilities) > 0) {
-            $result = 'duplicate';
-        } else {
-            $record = [
-                'recordType' => 'facility',
-                'facilityId' => FACILITY_ID,
-                'facilityName' => $facility['facilityName'],
-                'location' => $facility['location'],
-                'remarks' => $facility['remarks'],
-                'createdAt' => date('Y-m-d H:i:s'),
-            ];
-            $json = json_encode($record, JSON_UNESCAPED_UNICODE);
-            if ($json !== false) {
-                $text = $json . PHP_EOL;
-                $writtenBytes = fwrite($file, $text);
-                if ($writtenBytes === strlen($text) && fflush($file)) {
-                    $result = 'saved';
-                }
-            }
+        // 同じ契約者への同時登録を防ぐため、先に契約者行をロックする
+        $lockStatement = $pdo->prepare('SELECT id FROM accounts WHERE id = ? FOR UPDATE');
+        $lockStatement->execute([$accountId]);
+        $accountRow = $lockStatement->fetch();
+        if (!is_array($accountRow)) {
+            $pdo->rollBack();
+            return 'failed';
         }
-    }
 
-    flock($file, LOCK_UN);
-    fclose($file);
-    return $result;
+        $existingStatement = $pdo->prepare('SELECT id FROM facilities WHERE account_id = ?');
+        $existingStatement->execute([$accountId]);
+        if (is_array($existingStatement->fetch())) {
+            $pdo->rollBack();
+            return 'duplicate';
+        }
+
+        $insertStatement = $pdo->prepare(
+            'INSERT INTO facilities (account_id, facility_name, location, remarks)
+             VALUES (?, ?, ?, ?)'
+        );
+        $insertStatement->execute([
+            $accountId,
+            $facility['facilityName'],
+            $facility['location'],
+            $facility['remarks'],
+        ]);
+
+        $facilityId = (int) $pdo->lastInsertId();
+        if ($facilityId < 1) {
+            $pdo->rollBack();
+            return 'failed';
+        }
+
+        // 施設登録前に保存した工事区分があれば、同じ契約者の未紐付け行だけを結ぶ
+        $linkStatement = $pdo->prepare(
+            'UPDATE work_divisions
+             SET facility_id = ?
+             WHERE account_id = ?
+               AND facility_id IS NULL'
+        );
+        $linkStatement->execute([$facilityId, $accountId]);
+
+        $pdo->commit();
+        return 'saved';
+    } catch (PDOException $pdoException) {
+        if ($pdo instanceof PDO && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        if (($pdoException->errorInfo[0] ?? '') === '23000') {
+            return 'duplicate';
+        }
+        return 'failed';
+    } catch (Throwable $throwable) {
+        if ($pdo instanceof PDO && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        return 'failed';
+    }
 }
 
 // 区画を複数行まとめて保存する。'saved' 'duplicate' 'noFacility' 'failed' のいずれか
 function saveUnits($units)
 {
-    $file = fopen(DATA_FILE, 'a+');
-    if ($file === false) {
+    $accountId = getCurrentAccountId();
+    if ($accountId === false) {
         return 'failed';
     }
 
-    // 施設の有無、区画番号の重複、IDの採番まで、同じロックの中で行う
-    if (!flock($file, LOCK_EX)) {
-        fclose($file);
-        return 'failed';
-    }
+    $pdo = null;
+    try {
+        $pdo = getAppDbConnection();
+        $pdo->beginTransaction();
 
-    $result = 'failed';
-    $savedFacilities = readRecordsFromFile($file, 'facility');
-    $savedUnits = readRecordsFromFile($file, 'unit');
+        $lockStatement = $pdo->prepare('SELECT id FROM accounts WHERE id = ? FOR UPDATE');
+        $lockStatement->execute([$accountId]);
+        $accountRow = $lockStatement->fetch();
+        if (!is_array($accountRow)) {
+            $pdo->rollBack();
+            return 'failed';
+        }
 
-    if ($savedFacilities !== false && $savedUnits !== false) {
-        if (count($savedFacilities) === 0) {
-            $result = 'noFacility';
-        } else {
-            $usedKeys = [];
-            $maxNumber = 0;
-            foreach ($savedUnits as $savedUnit) {
-                $key = normalizeUnitNumber($savedUnit['unitNumber'] ?? '');
-                if ($key !== '') {
-                    $usedKeys[$key] = true;
-                }
-                $number = (int) substr($savedUnit['unitId'] ?? '', strlen('UNIT'));
-                if ($number > $maxNumber) {
-                    $maxNumber = $number;
-                }
-            }
+        // 登録先は画面から受け取らず、現在の契約者の施設から決める
+        $facilityStatement = $pdo->prepare('SELECT id FROM facilities WHERE account_id = ?');
+        $facilityStatement->execute([$accountId]);
+        $facilityRow = $facilityStatement->fetch();
+        if (!is_array($facilityRow)) {
+            $pdo->rollBack();
+            return 'noFacility';
+        }
+        $facilityId = (int) ($facilityRow['id'] ?? 0);
+        if ($facilityId < 1) {
+            $pdo->rollBack();
+            return 'failed';
+        }
 
-            $isDuplicate = false;
-            foreach ($units as $unit) {
-                $key = normalizeUnitNumber($unit['unitNumber']);
-                if ($key === '' || isset($usedKeys[$key])) {
-                    $isDuplicate = true;
-                    break;
-                }
-                $usedKeys[$key] = true;
-            }
-
-            if ($isDuplicate) {
-                $result = 'duplicate';
-            } else {
-                $createdAt = date('Y-m-d H:i:s');
-                $text = '';
-                $isJsonFailed = false;
-
-                foreach ($units as $unit) {
-                    $maxNumber++;
-                    $record = [
-                        'recordType' => 'unit',
-                        'unitId' => sprintf('UNIT%03d', $maxNumber),
-                        'facilityId' => FACILITY_ID,
-                        'unitNumber' => $unit['unitNumber'],
-                        'tenantName' => $unit['tenantName'],
-                        'floor' => $unit['floor'],
-                        'businessType' => $unit['businessType'],
-                        'floorArea' => $unit['floorArea'],
-                        'remarks' => $unit['remarks'],
-                        'createdAt' => $createdAt,
-                    ];
-
-                    $json = json_encode($record, JSON_UNESCAPED_UNICODE);
-                    if ($json === false) {
-                        $isJsonFailed = true;
-                        break;
-                    }
-                    $text .= $json . PHP_EOL;
-                }
-
-                if (!$isJsonFailed) {
-                    $writtenBytes = fwrite($file, $text);
-                    if ($writtenBytes === strlen($text) && fflush($file)) {
-                        $result = 'saved';
-                    }
-                }
+        $existingStatement = $pdo->prepare(
+            'SELECT unit_number_key FROM units WHERE facility_id = ?'
+        );
+        $existingStatement->execute([$facilityId]);
+        $usedKeys = [];
+        foreach ($existingStatement->fetchAll() as $existingRow) {
+            $existingKey = (string) ($existingRow['unit_number_key'] ?? '');
+            if ($existingKey !== '') {
+                $usedKeys[$existingKey] = true;
             }
         }
-    }
 
-    flock($file, LOCK_UN);
-    fclose($file);
-    return $result;
+        foreach ($units as $unit) {
+            $unitKey = normalizeUnitNumber($unit['unitNumber'] ?? '');
+            if ($unitKey === '' || isset($usedKeys[$unitKey])) {
+                $pdo->rollBack();
+                return 'duplicate';
+            }
+            $usedKeys[$unitKey] = true;
+        }
+
+        $insertStatement = $pdo->prepare(
+            'INSERT INTO units (
+                facility_id, unit_number, unit_number_key, tenant_name, floor, business_type, floor_area, remarks
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        );
+
+        foreach ($units as $unit) {
+            $floorArea = $unit['floorArea'] ?? null;
+            $insertStatement->execute([
+                $facilityId,
+                $unit['unitNumber'],
+                normalizeUnitNumber($unit['unitNumber']),
+                $unit['tenantName'],
+                $unit['floor'],
+                $unit['businessType'],
+                $floorArea,
+                $unit['remarks'],
+            ]);
+        }
+
+        $pdo->commit();
+        return 'saved';
+    } catch (PDOException $pdoException) {
+        if ($pdo instanceof PDO && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        if (($pdoException->errorInfo[0] ?? '') === '23000') {
+            return 'duplicate';
+        }
+        return 'failed';
+    } catch (Throwable $throwable) {
+        if ($pdo instanceof PDO && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        return 'failed';
+    }
 }
 
 // 設計指針書を複数行まとめて保存する。'saved' 'noFacility' 'missingUnit' 'failed' のいずれか
 function saveDesignRules($designRules)
 {
-    $file = fopen(DATA_FILE, 'a+');
-    if ($file === false) {
+    $accountId = getCurrentAccountId();
+    if ($accountId === false) {
         return 'failed';
     }
 
-    // 施設の有無、区画の存在、IDの採番まで、同じロックの中で行う
-    if (!flock($file, LOCK_EX)) {
-        fclose($file);
-        return 'failed';
-    }
+    $pdo = null;
+    try {
+        $pdo = getAppDbConnection();
+        $pdo->beginTransaction();
 
-    $result = 'failed';
-    $savedFacilities = readRecordsFromFile($file, 'facility');
-    $savedUnits = readRecordsFromFile($file, 'unit');
-    $savedRules = readRecordsFromFile($file, 'designRule');
-
-    if ($savedFacilities !== false && $savedUnits !== false && $savedRules !== false) {
-        if (count($savedFacilities) === 0) {
-            $result = 'noFacility';
-        } else {
-            $unitIds = [];
-            foreach ($savedUnits as $savedUnit) {
-                $unitId = $savedUnit['unitId'] ?? '';
-                if (is_string($unitId) && $unitId !== '') {
-                    $unitIds[$unitId] = true;
-                }
-            }
-
-            $isMissingUnit = false;
-            foreach ($designRules as $designRule) {
-                $unitId = $designRule['unitId'];
-                if ($unitId !== null && !isset($unitIds[$unitId])) {
-                    $isMissingUnit = true;
-                    break;
-                }
-            }
-
-            if ($isMissingUnit) {
-                $result = 'missingUnit';
-            } else {
-                $maxNumber = 0;
-                foreach ($savedRules as $savedRule) {
-                    $number = (int) substr($savedRule['designRuleId'] ?? '', strlen('DR'));
-                    if ($number > $maxNumber) {
-                        $maxNumber = $number;
-                    }
-                }
-
-                $createdAt = date('Y-m-d H:i:s');
-                $text = '';
-                $isJsonFailed = false;
-
-                foreach ($designRules as $designRule) {
-                    $maxNumber++;
-                    $record = [
-                        'recordType' => 'designRule',
-                        'designRuleId' => sprintf('DR%03d', $maxNumber),
-                        'facilityId' => FACILITY_ID,
-                        'unitId' => $designRule['unitId'],
-                        'category' => $designRule['category'],
-                        'checkItem' => $designRule['checkItem'],
-                        'projectCriteria' => $designRule['projectCriteria'],
-                        'remarks' => $designRule['remarks'],
-                        'createdAt' => $createdAt,
-                    ];
-
-                    $json = json_encode($record, JSON_UNESCAPED_UNICODE);
-                    if ($json === false) {
-                        $isJsonFailed = true;
-                        break;
-                    }
-                    $text .= $json . PHP_EOL;
-                }
-
-                if (!$isJsonFailed) {
-                    $writtenBytes = fwrite($file, $text);
-                    if ($writtenBytes === strlen($text) && fflush($file)) {
-                        $result = 'saved';
-                    }
-                }
-            }
+        $lockStatement = $pdo->prepare('SELECT id FROM accounts WHERE id = ? FOR UPDATE');
+        $lockStatement->execute([$accountId]);
+        $accountRow = $lockStatement->fetch();
+        if (!is_array($accountRow)) {
+            $pdo->rollBack();
+            return 'failed';
         }
-    }
 
-    flock($file, LOCK_UN);
-    fclose($file);
-    return $result;
+        $facilityStatement = $pdo->prepare('SELECT id FROM facilities WHERE account_id = ?');
+        $facilityStatement->execute([$accountId]);
+        $facilityRow = $facilityStatement->fetch();
+        if (!is_array($facilityRow)) {
+            $pdo->rollBack();
+            return 'noFacility';
+        }
+        $facilityId = (int) ($facilityRow['id'] ?? 0);
+        if ($facilityId < 1) {
+            $pdo->rollBack();
+            return 'failed';
+        }
+
+        $unitStatement = $pdo->prepare(
+            'SELECT id FROM units WHERE id = ? AND facility_id = ?'
+        );
+        $insertStatement = $pdo->prepare(
+            'INSERT INTO design_rules (
+                facility_id, unit_id, category, check_item, project_criteria, remarks
+             ) VALUES (?, ?, ?, ?, ?, ?)'
+        );
+
+        foreach ($designRules as $designRule) {
+            $unitDbId = null;
+            $postedUnitId = $designRule['unitId'];
+            if ($postedUnitId !== null) {
+                $unitDbId = parseDisplayCode('UNIT', $postedUnitId);
+                $unitStatement->execute([$unitDbId, $facilityId]);
+                $unitRow = $unitStatement->fetch();
+                if (!is_array($unitRow)) {
+                    $pdo->rollBack();
+                    return 'missingUnit';
+                }
+            }
+
+            $insertStatement->execute([
+                $facilityId,
+                $unitDbId,
+                $designRule['category'],
+                $designRule['checkItem'],
+                $designRule['projectCriteria'],
+                $designRule['remarks'],
+            ]);
+        }
+
+        $pdo->commit();
+        return 'saved';
+    } catch (Throwable $throwable) {
+        if ($pdo instanceof PDO && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        return 'failed';
+    }
 }
 
 // 設計指針書を、施設共通か、指定した区画だけに絞る
@@ -493,9 +708,6 @@ function filterDesignRules($designRules, $unitId)
 {
     $matched = [];
     foreach ($designRules as $designRule) {
-        if (($designRule['facilityId'] ?? '') !== FACILITY_ID) {
-            continue;
-        }
         $hasUnitId = array_key_exists('unitId', $designRule);
         if ($unitId === null) {
             if ($hasUnitId && $designRule['unitId'] === null) {
@@ -549,9 +761,6 @@ function groupWorkDivisions($workDivisions)
     foreach (WORK_TYPES as $workType) {
         $items = [];
         foreach ($workDivisions as $workDivision) {
-            if (($workDivision['facilityId'] ?? '') !== FACILITY_ID) {
-                continue;
-            }
             if (($workDivision['workType'] ?? '') === $workType) {
                 $items[] = $workDivision;
             }

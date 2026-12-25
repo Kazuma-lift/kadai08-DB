@@ -62,6 +62,10 @@ usort($unitRecords, function ($a, $b) {
 // 保存済みの面積を、末尾の0を除いて表示する
 function formatFloorArea($floorArea)
 {
+    // DBの DECIMAL は文字列で返ることがある
+    if (is_string($floorArea) && is_numeric($floorArea)) {
+        $floorArea = (float) $floorArea;
+    }
     if (!is_int($floorArea) && !is_float($floorArea)) {
         return '';
     }
@@ -102,8 +106,18 @@ function renderNewUnitRow($rowIndex, $row, $rowFieldErrors)
                 </td>
                 <?php foreach ($textFields as $fieldName => $fieldLabel): ?>
                   <?php $fieldError = $rowFieldErrors[$fieldName] ?? ''; ?>
+                  <?php
+                    // Safariは autocomplete="off" を無視し、name の Name などを見て連絡先欄と判断する
+                    $htmlFieldName = $fieldName;
+                    if ($fieldName === 'tenantName') {
+                        $htmlFieldName = 'tenant';
+                    } elseif ($fieldName === 'businessType') {
+                        $htmlFieldName = 'industry';
+                    }
+                    $autocompleteOff = ($fieldName === 'tenantName' || $fieldName === 'businessType');
+                  ?>
                   <td>
-                    <input type="text" name="<?= escapeHtml($namePrefix . '[' . $fieldName . ']') ?>" class="sheet-input<?= $fieldError !== '' ? ' is-invalid' : '' ?>" aria-label="<?= escapeHtml($fieldLabel) ?>"<?= $fieldError !== '' ? ' aria-invalid="true"' : '' ?> maxlength="<?= MAX_TEXT_LENGTH ?>" value="<?= escapeHtml($row[$fieldName] ?? '') ?>">
+                    <input type="text" name="<?= escapeHtml($namePrefix . '[' . $htmlFieldName . ']') ?>" class="sheet-input<?= $fieldError !== '' ? ' is-invalid' : '' ?>" aria-label="<?= escapeHtml($fieldLabel) ?>"<?= $fieldError !== '' ? ' aria-invalid="true"' : '' ?><?= $autocompleteOff ? ' autocomplete="off"' : '' ?> maxlength="<?= MAX_TEXT_LENGTH ?>" value="<?= escapeHtml($row[$fieldName] ?? '') ?>">
                     <?php if ($fieldError !== ''): ?><p class="field-error"><?= escapeHtml($fieldError) ?></p><?php endif; ?>
                   </td>
                 <?php endforeach; ?>
@@ -148,7 +162,7 @@ require __DIR__ . '/includes/header.php';
     <?php endif; ?>
 
     <?php if ($readFailed): ?>
-      <p class="message is-error">データファイルを読み込めませんでした。data/data.txt の内容を確認してください。</p>
+      <p class="message is-error">データを読み込めませんでした。</p>
     <?php endif; ?>
 
     <?php if (!$readFailed && $facility === null): ?>

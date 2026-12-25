@@ -77,7 +77,7 @@ $registeredUnits = [];
 if (is_array($unitRecords)) {
     foreach ($unitRecords as $unit) {
         $unitId = $unit['unitId'] ?? '';
-        if (is_string($unitId) && $unitId !== '' && ($unit['facilityId'] ?? '') === FACILITY_ID) {
+        if (is_string($unitId) && $unitId !== '') {
             $registeredUnits[] = $unit;
         }
     }
@@ -95,8 +95,8 @@ foreach ($registeredUnits as $unit) {
 
 if (is_array($designRules)) {
     usort($designRules, function ($a, $b) use ($unitsById) {
-        $aIsCommon = ($a['unitId'] ?? null) === null || ($a['unitId'] ?? '') === '';
-        $bIsCommon = ($b['unitId'] ?? null) === null || ($b['unitId'] ?? '') === '';
+        $aIsCommon = array_key_exists('unitId', $a) && $a['unitId'] === null;
+        $bIsCommon = array_key_exists('unitId', $b) && $b['unitId'] === null;
         if ($aIsCommon !== $bIsCommon) {
             return $aIsCommon ? -1 : 1;
         }
@@ -106,8 +106,6 @@ if (is_array($designRules)) {
         $bNumber = is_array($bUnit) ? normalizeUnitNumber($bUnit['unitNumber'] ?? '') : '';
         return strnatcasecmp($aNumber, $bNumber);
     });
-} else {
-    $designRules = [];
 }
 
 // 保存済みの行を工事種別の順に並べ替える
@@ -155,7 +153,7 @@ function renderNewRow($rowIndex, $row, $rowFieldErrors)
 
 function designRuleTargetLabel($unitId, $unitsById)
 {
-    if ($unitId === null || $unitId === '') {
+    if ($unitId === null) {
         return '全区画（施設共通）';
     }
     if (!is_string($unitId) || !isset($unitsById[$unitId])) {
@@ -255,9 +253,10 @@ require __DIR__ . '/includes/header.php';
       <?php endif; ?>
 
       <?php if ($workDivisions === false): ?>
-        <p class="message is-error">データファイルを読み込めませんでした。data/data.txt の内容を確認してください。</p>
+        <p class="message is-error">データを読み込めませんでした。</p>
       <?php endif; ?>
 
+      <?php if ($workDivisions !== false): ?>
       <form action="write.php" method="post" class="work-division-form">
         <input type="hidden" name="recordType" value="workDivision">
         <input type="hidden" name="csrfToken" value="<?= escapeHtml($csrfToken) ?>">
@@ -299,7 +298,8 @@ require __DIR__ . '/includes/header.php';
           <button type="button" class="button-secondary add-row-button">行を追加</button>
           <button type="submit" class="button-primary save-button">保存する</button>
         </div>
-      </form>
+        </form>
+      <?php endif; ?>
     </section>
 
     <section class="sheet-section sheet-panel" data-tab="designRule"<?= $activeTab === 'designRule' ? '' : ' hidden' ?>>
@@ -323,8 +323,8 @@ require __DIR__ . '/includes/header.php';
         </ul>
       <?php endif; ?>
 
-      <?php if ($facilityRecords === false || $unitRecords === false): ?>
-        <p class="message is-error">データファイルを読み込めませんでした。data/data.txt の内容を確認してください。</p>
+      <?php if ($facilityRecords === false || $unitRecords === false || $designRules === false): ?>
+        <p class="message is-error">データを読み込めませんでした。</p>
       <?php elseif (!$hasFacility): ?>
         <p class="section-note">設計指針書を登録する前に、<a href="index.php">施設登録へ進む</a></p>
       <?php else: ?>
@@ -349,7 +349,8 @@ require __DIR__ . '/includes/header.php';
                   <?php foreach ($designRules as $designRule): ?>
                     <tr class="is-saved">
                       <td class="sheet-status">保存済み</td>
-                      <td><?= escapeHtml($designRule['category'] ?? '') ?></td>
+                      <?php $categoryText = trim((string) ($designRule['category'] ?? '')); ?>
+                      <td><?= escapeHtml($categoryText === '' ? '分類なし' : $categoryText) ?></td>
                       <td><?= escapeHtml($designRule['checkItem'] ?? '') ?></td>
                       <td><?= escapeHtml($designRule['projectCriteria'] ?? '') ?></td>
                       <td><?= escapeHtml(designRuleTargetLabel($designRule['unitId'] ?? null, $unitsById)) ?></td>

@@ -118,7 +118,7 @@ if ($recordType === 'workDivision') {
             $redirectTo = 'settings.php?saved=' . count($workDivisions);
         } else {
             $statusCode = 500;
-            $formErrors[] = '保存に失敗しました。data/data.txt の書き込み権限と内容を確認してください。';
+            $formErrors[] = '保存に失敗しました。';
         }
     }
 }
@@ -146,7 +146,7 @@ if ($recordType === 'facility') {
     if (count($formErrors) === 0 && count($facilityFieldErrors) === 0) {
         $existingFacilities = readRecords('facility');
         if ($existingFacilities === false) {
-            $formErrors[] = 'データファイルを読み込めませんでした。data/data.txt の内容を確認してください。';
+            $formErrors[] = 'データを読み込めませんでした。';
         } elseif (count($existingFacilities) > 0) {
             $formErrors[] = '施設はすでに登録されています。';
         }
@@ -160,7 +160,7 @@ if ($recordType === 'facility') {
             $formErrors[] = '施設はすでに登録されています。';
         } else {
             $statusCode = 500;
-            $formErrors[] = '保存に失敗しました。data/data.txt の書き込み権限と内容を確認してください。';
+            $formErrors[] = '保存に失敗しました。';
         }
     }
 }
@@ -181,7 +181,14 @@ if ($recordType === 'unit') {
             'floorArea' => getInputText($postedRow, 'floorArea'),
         ];
         foreach (UNIT_TEXT_FIELDS as $fieldName => $fieldLabel) {
-            $inputRow[$fieldName] = getInputText($postedRow, $fieldName);
+            // 画面の送信名。店舗名称と業種は Safari の連絡先判定を避ける別名にする
+            $postedFieldName = $fieldName;
+            if ($fieldName === 'tenantName') {
+                $postedFieldName = 'tenant';
+            } elseif ($fieldName === 'businessType') {
+                $postedFieldName = 'industry';
+            }
+            $inputRow[$fieldName] = getInputText($postedRow, $postedFieldName);
         }
         $inputRows[] = $inputRow;
     }
@@ -191,7 +198,7 @@ if ($recordType === 'unit') {
     $existingFacilities = readRecords('facility');
     $existingUnits = readRecords('unit');
     if ($existingFacilities === false || $existingUnits === false) {
-        $formErrors[] = 'データファイルを読み込めませんでした。data/data.txt の内容を確認してください。';
+        $formErrors[] = 'データを読み込めませんでした。';
     } else {
         $hasFacility = count($existingFacilities) > 0;
         foreach ($existingUnits as $existingUnit) {
@@ -275,7 +282,7 @@ if ($recordType === 'unit') {
             $formErrors[] = '区画を登録する前に、施設を登録してください。';
         } else {
             $statusCode = 500;
-            $formErrors[] = '保存に失敗しました。data/data.txt の書き込み権限と内容を確認してください。';
+            $formErrors[] = '保存に失敗しました。';
         }
     }
 }
@@ -306,7 +313,7 @@ if ($recordType === 'designRule') {
     $existingFacilities = readRecords('facility');
     $existingUnits = readRecords('unit');
     if ($existingFacilities === false || $existingUnits === false) {
-        $designRuleFormErrors[] = 'データファイルを読み込めませんでした。data/data.txt の内容を確認してください。';
+        $designRuleFormErrors[] = 'データを読み込めませんでした。';
     } else {
         $isDataRead = true;
         $hasFacility = count($existingFacilities) > 0;
@@ -386,7 +393,7 @@ if ($recordType === 'designRule') {
             $designRuleFormErrors[] = '適用対象の区画が見つかりません。画面を開き直してください。';
         } else {
             $statusCode = 500;
-            $designRuleFormErrors[] = '保存に失敗しました。data/data.txt の書き込み権限と内容を確認してください。';
+            $designRuleFormErrors[] = '保存に失敗しました。';
         }
     }
 }

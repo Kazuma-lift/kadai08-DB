@@ -25,13 +25,11 @@ $registeredUnits = [];
 $selectedUnit = null;
 if ($isDataRead) {
     foreach ($facilityRecords as $record) {
-        if (($record['facilityId'] ?? '') === FACILITY_ID) {
-            $facility = $record;
-            break;
-        }
+        $facility = $record;
+        break;
     }
     foreach ($unitRecords as $record) {
-        if (($record['facilityId'] ?? '') === FACILITY_ID && is_string($record['unitId'] ?? null)) {
+        if (is_string($record['unitId'] ?? null) && $record['unitId'] !== '') {
             $registeredUnits[] = $record;
         }
     }
@@ -147,7 +145,7 @@ require __DIR__ . '/includes/header.php';
 ?>
     <?php if (!$isDataRead): ?>
       <h1 class="page-title">図面チェック</h1>
-      <p class="message is-error">データファイルを読み込めませんでした。data/data.txt の内容を確認してください。</p>
+      <p class="message is-error">データを読み込めませんでした。</p>
     <?php elseif ($facility === null): ?>
       <h1 class="page-title">図面チェック</h1>
       <p class="section-note">図面チェックの前に、<a href="index.php">施設登録へ進む</a></p>
